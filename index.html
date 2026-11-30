@@ -151,7 +151,12 @@
 </style>
 
 <script>
-const URL_ALL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vScB3O9RHORztA1jt0R9IU74vKx19WcpMgh_N6eOU2uKcmczj44re7jb7KqF4Acz-gwCIgPNK3THJlF/pub?output=csv";
+// Nguồn 1 (nhanh, vài giây): đọc thẳng từ Sheet, cần Sheet để chế độ "Bất kỳ ai có đường liên kết đều xem được".
+// Nguồn 2 (dự phòng, chậm ~5 phút): link "Xuất bản lên web". Nguồn 1 lỗi thì tự dùng nguồn 2.
+const URLS = [
+  "https://docs.google.com/spreadsheets/d/1bzz0dB4HuR6jihCqMFcr_SACwFW-knupHLwf_UqDgWE/gviz/tq?tqx=out:csv&gid=0",
+  "https://docs.google.com/spreadsheets/d/e/2PACX-1vScB3O9RHORztA1jt0R9IU74vKx19WcpMgh_N6eOU2uKcmczj44re7jb7KqF4Acz-gwCIgPNK3THJlF/pub?output=csv"
+];
 
 // Danh mục được lấy tự động từ cột "danh_muc" trong Google Sheet,
 // theo đúng thứ tự xuất hiện từ trên xuống.
@@ -185,16 +190,30 @@ function mapHeaderVN(h){
   return map[key]||key;
 }
 
-async function fetchAll(url){
-  const noCacheUrl = url + "&t=" + Date.now();
+async function fetchOne(url){
+  const noCacheUrl = url + (url.includes('?') ? '&' : '?') + "t=" + Date.now();
   const res=await fetch(noCacheUrl,{cache:'no-store'});
   if(!res.ok) throw new Error('HTTP '+res.status);
   const text=await res.text();
+  // Sheet chưa chia sẻ công khai thì Google trả về trang HTML đăng nhập
+  if(/^\s*</.test(text)) throw new Error('Không phải CSV');
   const rows=parseCSV(text);
+  if(!rows.length) throw new Error('CSV rỗng');
   const headers=rows[0].map(mapHeaderVN);
+  if(!headers.includes('danh_muc')) throw new Error('Thiếu cột danh_muc');
   return rows.slice(1).filter(r=>r.some(x=>(x||'').trim().length)).map(r=>{
     const o={}; headers.forEach((h,i)=>o[h]=(r[i]||'').trim()); return o;
   });
+}
+
+// Thử lần lượt từng nguồn, dùng nguồn đầu tiên đọc được
+async function fetchAll(){
+  let lastErr;
+  for(const url of URLS){
+    try { return await fetchOne(url); }
+    catch(e){ lastErr = e; console.warn('Nguồn lỗi, thử nguồn tiếp theo:', url, e); }
+  }
+  throw lastErr;
 }
 
 function esc(s){
@@ -311,7 +330,7 @@ function applyData(rows){
 async function autoUpdateSilent(){
   const statusEl = document.querySelector('.status-text');
   try {
-    applyData(await fetchAll(URL_ALL));
+    applyData(await fetchAll());
     if(statusEl) statusEl.textContent = "Cập nhật: " + new Date().toLocaleTimeString('vi-VN');
   } catch(e) {
     console.log("Lỗi cập nhật ngầm: " + e);
@@ -321,7 +340,7 @@ async function autoUpdateSilent(){
 async function boot(){
   document.querySelector('#board-main tbody').innerHTML = `<tr><td colspan="3">Đang tải dữ liệu…</td></tr>`;
   try{
-    applyData(await fetchAll(URL_ALL));
+    applyData(await fetchAll());
     TIMER = setInterval(autoUpdateSilent, 60000);
   }catch(e){
     console.error(e);
