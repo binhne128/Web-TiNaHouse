@@ -153,10 +153,11 @@
 <script>
 const URL_ALL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vScB3O9RHORztA1jt0R9IU74vKx19WcpMgh_N6eOU2uKcmczj44re7jb7KqF4Acz-gwCIgPNK3THJlF/pub?output=csv";
 
-const CATS = ["AirPods", "iPad", "iPhone", "MacBook", "Pencil", "Apple Watch", "Loa", "Phụ kiện"];
-
+// Danh mục được lấy tự động từ cột "danh_muc" trong Google Sheet,
+// theo đúng thứ tự xuất hiện từ trên xuống.
+let CATS = [];
 let ALL_ROWS = [];
-let CURRENT_CAT = "AirPods";
+let CURRENT_CAT = "";
 let TIMER = null; 
 
 function parseCSV(text){
@@ -196,6 +197,26 @@ async function fetchAll(url){
   });
 }
 
+function esc(s){
+  return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function normCat(s){ return (s||'').toLowerCase().trim(); }
+
+// Lấy danh sách danh mục theo thứ tự xuất hiện đầu tiên trong Sheet
+function extractCats(rows){
+  const seen = new Set();
+  const cats = [];
+  rows.forEach(r=>{
+    const name = (r.danh_muc || '').trim();
+    const k = normCat(name);
+    if(!k || seen.has(k)) return;
+    seen.add(k);
+    cats.push(name);
+  });
+  return cats;
+}
+
 function fmtPrice(v){
   const cleaned=(v||'').toString().replace(/[.,]/g,'');
   const n=parseFloat(cleaned);
@@ -205,18 +226,19 @@ function fmtPrice(v){
 function badge(text){
   if(!text) return '';
   const t=text.toLowerCase();
-  if(t.includes('hết')) return `<span class='pill bad'>${text}</span>`;
-  if(t.includes('còn')) return `<span class='pill ok'>${text}</span>`;
-  return `<span class='pill blue'>${text}</span>`;
+  const safe = esc(text);
+  if(t.includes('hết')) return `<span class='pill bad'>${safe}</span>`;
+  if(t.includes('còn')) return `<span class='pill ok'>${safe}</span>`;
+  return `<span class='pill blue'>${safe}</span>`;
 }
 
 function renderBoardFor(cat){
   const tbody = document.querySelector('#board-main tbody');
   const titlebarText = document.querySelector('#board-main .titlebar .cat-name');
   titlebarText.textContent = cat;
-  const key = cat.toLowerCase().trim();
+  const key = normCat(cat);
 
-  const rows = ALL_ROWS.filter(x => (x.danh_muc || '').toLowerCase().trim() === key);
+  const rows = ALL_ROWS.filter(x => normCat(x.danh_muc) === key);
 
   if(!rows.length){
     tbody.innerHTML = `<tr><td colspan="3">Chưa có dữ liệu cho danh mục này.</td></tr>`;
@@ -237,10 +259,10 @@ function renderBoardFor(cat){
 
   let html = '';
   groupOrder.forEach(g=>{
-    html += `<tr class='groupname'><td colspan='3'>${g}</td></tr>`;
+    html += `<tr class='groupname'><td colspan='3'>${esc(g)}</td></tr>`;
     groups[g].forEach(r=>{
       html += `<tr>
-        <td>${r.ten_san_pham || ''}</td>
+        <td>${esc(r.ten_san_pham)}</td>
         <td class='price'>${fmtPrice(r.don_gia_vnd)}</td>
         <td>${badge(r.ghi_chu)}</td>
       </tr>`;
@@ -251,8 +273,8 @@ function renderBoardFor(cat){
 
 function setupTabs(){
   const container = document.querySelector('.tabs');
-  container.innerHTML = CATS.map((cat,idx)=>`
-    <button class="tab-btn ${idx===0?'active':''}" data-cat="${cat}">${cat}</button>
+  container.innerHTML = CATS.map(cat=>`
+    <button class="tab-btn ${normCat(cat)===normCat(CURRENT_CAT)?'active':''}" data-cat="${esc(cat)}">${esc(cat)}</button>
   `).join('');
 
   container.querySelectorAll('.tab-btn').forEach(btn=>{
@@ -265,12 +287,31 @@ function setupTabs(){
   });
 }
 
+// Nạp dữ liệu mới: cập nhật danh mục, giữ nguyên tab đang xem nếu còn tồn tại
+function applyData(rows){
+  ALL_ROWS = rows;
+  const newCats = extractCats(rows);
+  const changed = newCats.length !== CATS.length || newCats.some((c,i)=>c!==CATS[i]);
+  CATS = newCats;
+
+  if(!CATS.length){
+    CURRENT_CAT = "";
+    document.querySelector('.tabs').innerHTML = '';
+    document.querySelector('#board-main .titlebar .cat-name').textContent = '';
+    document.querySelector('#board-main tbody').innerHTML = `<tr><td colspan="3">Chưa có dữ liệu.</td></tr>`;
+    return;
+  }
+
+  const stillThere = CATS.find(c=>normCat(c)===normCat(CURRENT_CAT));
+  CURRENT_CAT = stillThere || CATS[0];
+  if(changed || !stillThere) setupTabs();
+  renderBoardFor(CURRENT_CAT);
+}
+
 async function autoUpdateSilent(){
   const statusEl = document.querySelector('.status-text');
   try {
-    const newRows = await fetchAll(URL_ALL);
-    ALL_ROWS = newRows;
-    renderBoardFor(CURRENT_CAT);
+    applyData(await fetchAll(URL_ALL));
     if(statusEl) statusEl.textContent = "Cập nhật: " + new Date().toLocaleTimeString('vi-VN');
   } catch(e) {
     console.log("Lỗi cập nhật ngầm: " + e);
@@ -280,9 +321,7 @@ async function autoUpdateSilent(){
 async function boot(){
   document.querySelector('#board-main tbody').innerHTML = `<tr><td colspan="3">Đang tải dữ liệu…</td></tr>`;
   try{
-    ALL_ROWS = await fetchAll(URL_ALL);
-    setupTabs();
-    renderBoardFor(CURRENT_CAT);
+    applyData(await fetchAll(URL_ALL));
     TIMER = setInterval(autoUpdateSilent, 60000);
   }catch(e){
     console.error(e);
@@ -321,7 +360,7 @@ window.addEventListener('DOMContentLoaded',boot);
     <div class="tabs"></div>
     <div class="card" id="board-main">
       <div class="titlebar">
-        <span class="cat-name">AirPods</span>
+        <span class="cat-name"></span>
         <span class="status-text"></span>
       </div>
       <div class="table-wrap">
