@@ -163,7 +163,8 @@ const URLS = [
 let CATS = [];
 let ALL_ROWS = [];
 let CURRENT_CAT = "";
-let TIMER = null; 
+let TIMER = null;
+const REFRESH_MS = 10000; // tự làm mới mỗi 10 giây
 
 function parseCSV(text){
   const rows=[]; let i=0, field='', row=[], inQuotes=false;
@@ -328,6 +329,7 @@ function applyData(rows){
 }
 
 async function autoUpdateSilent(){
+  if(document.hidden) return; // tab đang ẩn thì khỏi tải, đỡ tốn lượt gọi Google
   const statusEl = document.querySelector('.status-text');
   try {
     applyData(await fetchAll());
@@ -341,7 +343,9 @@ async function boot(){
   document.querySelector('#board-main tbody').innerHTML = `<tr><td colspan="3">Đang tải dữ liệu…</td></tr>`;
   try{
     applyData(await fetchAll());
-    TIMER = setInterval(autoUpdateSilent, 60000);
+    TIMER = setInterval(autoUpdateSilent, REFRESH_MS);
+    // Quay lại tab thì cập nhật ngay
+    document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) autoUpdateSilent(); });
   }catch(e){
     console.error(e);
     document.querySelector('#board-main tbody').innerHTML = `<tr><td colspan="3">Không tải được dữ liệu, bạn F5 lại giúp mình nha.</td></tr>`;
